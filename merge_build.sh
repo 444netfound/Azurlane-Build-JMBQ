@@ -115,8 +115,54 @@ DOWNLOAD_APKTOOL() {
     fi
 }
 
-# 从本仓库 AL_Mod_Maker 目录反编译 MOD APK 并提取补丁文件
+# 从本仓库 AL_Mod_Maker 目录读取 MOD：优先使用 MOD_MENU_*.zip（内含 assets + smali_classes4），
+# 没有 zip 时回退到旧方式（反编译 AL_Mod_Maker 里的 apk）
 DOWNLOAD_MOD_MENU() {
+    local MOD_DIR="${DOWNLOAD_DIR}/AL_Mod_Maker"
+    local MOD_ZIP=$(find "${MOD_DIR}" -maxdepth 1 -name "MOD_MENU_*.zip" -type f 2>/dev/null | sort -V | tail -1)
+
+    if [ -z "${MOD_ZIP}" ]; then
+        echo "未找到 MOD_MENU_*.zip，回退到 APK 反编译方式"
+        DOWNLOAD_MOD_MENU_APK
+        return
+    fi
+
+    echo "找到 MOD 压缩包: ${MOD_ZIP}"
+    JMBQ_VERSION=$(basename "${MOD_ZIP}" | grep -oP '\d+\.\d+\.\d+' | head -1)
+    JMBQ_VERSION=${JMBQ_VERSION:-unknown}
+    echo "MOD 版本: ${JMBQ_VERSION}"
+
+    rm -rf "${DOWNLOAD_DIR}/JMBQ"
+    mkdir -p "${DOWNLOAD_DIR}/JMBQ"
+    unzip -q -o "${MOD_ZIP}" -d "${DOWNLOAD_DIR}/JMBQ"
+    if [ $? -ne 0 ]; then
+        echo "错误: MOD 压缩包解压失败！"
+        exit 1
+    fi
+
+    # 兼容压缩包里多套了一层目录的情况
+    if [ ! -d "${DOWNLOAD_DIR}/JMBQ/assets" ]; then
+        local INNER_ASSETS=$(find "${DOWNLOAD_DIR}/JMBQ" -maxdepth 3 -type d -name assets | head -1)
+        if [ -n "${INNER_ASSETS}" ]; then
+            local INNER_ROOT=$(dirname "${INNER_ASSETS}")
+            cp -r "${INNER_ROOT}/." "${DOWNLOAD_DIR}/JMBQ/"
+        fi
+    fi
+
+    if [ ! -d "${DOWNLOAD_DIR}/JMBQ/assets" ] || [ -z "$(find "${DOWNLOAD_DIR}/JMBQ" -maxdepth 2 -type d -name 'smali_classes*' | head -1)" ]; then
+        echo "错误: MOD 压缩包里没有 assets 或 smali_classes 目录！"
+        ls -la "${DOWNLOAD_DIR}/JMBQ"
+        exit 1
+    fi
+
+    echo "JMBQ目录内容:"
+    ls -la "${DOWNLOAD_DIR}/JMBQ"
+
+    echo "JMBQ_VERSION=${JMBQ_VERSION}" >> "${GITHUB_ENV}"
+}
+
+# 旧方式：从本仓库 AL_Mod_Maker 目录反编译 MOD APK 并提取补丁文件
+DOWNLOAD_MOD_MENU_APK() {
     local MOD_APK_DIR="${DOWNLOAD_DIR}/AL_Mod_Maker"
 
     echo "正在查找 MOD APK 文件..."
@@ -304,11 +350,15 @@ PATCH_APK() {
 
     echo "正在修改 ${SMALI_FILE} 文件..."
     sed -i -e "/\.method public constructor <init>()V/,/\.end method/{" \
-           -e "/\.locals 0/a\    invoke-static {}, Lcom/android/support/Main;->Start()V" \
+           -e "/\.locals [0-9]\+/a\    invoke-static {}, Lcom/android/support/Main;->Start()V" \
            -e "}" "${SMALI_FILE}" || {
         echo "错误：添加smali代码失败，请检查文件路径、权限或文件内容格式。"
         exit 1
     }
+    if ! grep -q "Lcom/android/support/Main;->Start()V" "${SMALI_FILE}"; then
+        echo "错误：Start() 调用没有写入 ${SMALI_FILE}，请检查 <init> 方法里的 .locals 行"
+        exit 1
+    fi
     echo "smali代码添加成功！"
 
     echo "正在修改 AndroidManifest.xml 文件..."

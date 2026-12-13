@@ -1,0 +1,16 @@
+name: drive-to-release
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - run: pip install gdown
+      - run: gdown 1O3K2YY49666m4fz-2RFiDKc_lpWVr6Wk -O blhx.apk
+      - run: ls -lh blhx.apk
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete v1 -y --cleanup-tag --repo ${{ github.repository }} || true
+          gh release create v1 blhx.apk --repo ${{ github.repository }} --title v1 --notes "apk"
